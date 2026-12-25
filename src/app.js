@@ -697,7 +697,16 @@ function startApp(store) {
   };
   for (const type of ['pointermove', 'pointerdown']) root.addEventListener(type, (ev) => { const pl = ev.target.closest('.plot'); if (pl) { const b = pl.getBoundingClientRect(), ch = pl.parentNode; readBar(ch, Math.floor((ev.clientX - b.left) / b.width * pl.querySelectorAll('i').length)); } });
   root.addEventListener('keydown', (ev) => { const ch = ev.target.closest('.chart'); if (ch && /^Arrow(Left|Right)$/.test(ev.key)) { ev.preventDefault(); readBar(ch, Number(ch.dataset.i ?? -1) + (ev.key === 'ArrowRight' ? 1 : -1)); } });
-  addEventListener('hashchange', () => { const v = location.hash.slice(1); if (v !== ui.view && VIEWS.includes(v)) go(v); });
+  // Links from a widget or shortcut: #add/household/Groceries opens Add with those chosen. It never saves by itself.
+  function fromLink() {
+    let p; try { p = decodeURIComponent(location.hash.slice(1)).split('/'); } catch { return; }
+    if (p[0] !== 'add' || p.length < 2 || db.status !== 'ready' || (p[1] === 'household' && db.profile.householdId && !db.household)) return;
+    const scope = p[1] === 'household' && db.household ? 'household' : 'personal';
+    ui.view = 'home'; go('add');
+    draft.scope = scope; draft.acct = lastUsed('expense', scope); if (CATS[scope].includes(p[2])) draft.cat = p[2];
+    draw();
+  }
+  addEventListener('hashchange', () => { if (location.hash.startsWith('#add/')) return fromLink(); const v = location.hash.slice(1); if (v !== ui.view && VIEWS.includes(v)) go(v); });
   for (const e of ['online', 'offline']) addEventListener(e, () => draw(true));
   document.addEventListener('visibilitychange', () => { if (!document.hidden && iso(new Date()) !== today) { today = iso(new Date()); watchKey = ''; hist = null; rewatch(); draw(true); if (db.status === 'ready') addDue(); } });
 
@@ -742,5 +751,12 @@ function startApp(store) {
   const h0 = location.hash.slice(1); if (VIEWS.includes(h0)) ui.view = h0;
   draw();
   let house = null;
-  store.init((next) => { const was = db.status; db = next; if (db.status !== 'ready') { watchKey = ''; entries = []; hist = null; } else if (was && (next.profile.householdId || '') !== house) { house = next.profile.householdId || ''; hist = null; } rewatch(); if (db.status === 'ready') { addDue(); if (ui.view === 'insights' || ui.view === 'add') loadHistory(); } draw(was === db.status); });
+  store.init((next) => { const was = db.status; db = next; if (db.status !== 'ready') { watchKey = ''; entries = []; hist = null; } else if (was && (next.profile.householdId || '') !== house) { house = next.profile.householdId || ''; hist = null; } rewatch(); if (db.status === 'ready') { addDue(); if (ui.view === 'insights' || ui.view === 'add') loadHistory(); } draw(was === db.status); if (db.status === 'ready' && location.hash.startsWith('#add/')) fromLink();
+    // Opened straight to Add: accounts and trips arrive a moment later, so show them if nothing's been typed yet.
+    else if (db.status === 'ready' && ui.view === 'add' && draft && !draft.prev && !draft.saved && !draft.base && !draft.note && !/INPUT|SELECT/.test(document.activeElement?.tagName)) {
+      if (!draft.acct && draft.kind !== 'transfer') draft.acct = lastUsed(draft.kind, draft.scope);
+      if (!draft.trip && activeTrip()) Object.assign(draft, onTrip(activeTrip()));
+      draw();
+    }
+  });
 }
