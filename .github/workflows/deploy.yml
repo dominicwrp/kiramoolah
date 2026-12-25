@@ -2,7 +2,7 @@ name: Update live app
 on:
   push:
     branches: [main]
-    paths: ['public/**', 'firebase.json', '.github/workflows/deploy.yml']
+    paths: ['public/**', 'firebase.json', '.github/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,10 +13,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - name: Install the Firebase tool
@@ -27,6 +27,5 @@ jobs:
         run: |
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/key.json"
           trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
-          (umask 077; printf '%s' "$FIREBASE_KEY" > "$GOOGLE_APPLICATION_CREDENTIALS")
-          node -e 'const k=JSON.parse(require("fs").readFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS,"utf8"));if(k.type!=="service_account"||k.project_id!=="kiramoolah-7302f")process.exit(1)' 2>/dev/null || { echo "::error::FIREBASE_KEY is missing, incomplete or for another project."; exit 1; }
+          node .github/scripts/read-key.mjs
           firebase deploy --only hosting --project kiramoolah-7302f --non-interactive
