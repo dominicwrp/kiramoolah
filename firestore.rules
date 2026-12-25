@@ -5,7 +5,10 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
 
     function goodEntry(d) {
-      return d.kind in ['expense', 'income', 'transfer']
+      return d.kind in ['expense', 'income', 'transfer', 'settle', 'received']
+        && d.get('trip', '') is string && d.get('trip', '').size() <= 40
+        && d.get('cur', '') is string && d.get('cur', '').size() <= 3
+        && d.get('orig', 0) is int && d.get('orig', 0) >= 0
         && d.get('acct', '') is string && d.get('acct', '').size() <= 40
         && d.get('acct2', '') is string && d.get('acct2', '').size() <= 40
         && d.cents is int && d.cents > 0 && d.cents < 100000000
@@ -28,13 +31,21 @@ service cloud.firestore {
 
     // Quick adds and repeating entries
     function goodSaved(d) {
-      return d.keys().hasOnly(['type', 'kind', 'scope', 'cents', 'cat', 'note', 'acct', 'acct2', 'every', 'next', 'day', 'on', 'ts'])
+      return d.keys().hasOnly(['type', 'kind', 'scope', 'cents', 'cat', 'note', 'acct', 'acct2', 'every', 'next', 'day', 'on', 'ts', 'cancel'])
         && d.type in ['quick', 'repeat'] && d.kind in ['expense', 'income', 'transfer'] && d.scope in ['personal', 'household']
         && d.cents is int && d.cents > 0 && d.cents < 100000000
         && d.cat is string && d.cat.size() <= 40 && d.note is string && d.note.size() <= 120
         && d.acct is string && d.acct.size() <= 40 && d.acct2 is string && d.acct2.size() <= 40
         && d.every in ['', 'week', 'month', 'year'] && d.next is string && d.next.size() <= 10
-        && d.day is int && d.on is bool && d.ts is number;
+        && d.day is int && d.on is bool && d.ts is number && d.get('cancel', false) is bool;
+    }
+
+    function goodTrip(d) {
+      return d.keys().hasOnly(['name', 'from', 'to', 'cur', 'rate', 'budget', 'ts'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 40
+        && d.from is string && d.from.size() == 10 && d.to is string && d.to.size() == 10
+        && d.cur is string && d.cur.size() == 3 && d.rate is number && d.rate > 0
+        && d.budget is int && d.budget >= 0 && d.ts is number;
     }
 
     // Personal: only the owner, always.
@@ -48,7 +59,7 @@ service cloud.firestore {
       match /entries/{id} {
         allow read, delete: if signedIn() && me() == uid;
         allow create, update: if signedIn() && me() == uid
-          && request.resource.data.keys().hasOnly(['kind', 'cents', 'cat', 'note', 'date', 'ts', 'acct', 'acct2'])
+          && request.resource.data.keys().hasOnly(['kind', 'cents', 'cat', 'note', 'date', 'ts', 'acct', 'acct2', 'trip', 'cur', 'orig'])
           && goodEntry(request.resource.data);
       }
       match /accounts/{id} {
@@ -58,6 +69,10 @@ service cloud.firestore {
       match /saved/{id} {
         allow read, delete: if signedIn() && me() == uid;
         allow create, update: if signedIn() && me() == uid && goodSaved(request.resource.data);
+      }
+      match /trips/{id} {
+        allow read, delete: if signedIn() && me() == uid;
+        allow create, update: if signedIn() && me() == uid && goodTrip(request.resource.data);
       }
     }
 
@@ -81,7 +96,8 @@ service cloud.firestore {
         && (
           // A member changes the budget, start day or their own name.
           (me() in resource.data.members
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['budgets', 'cycleDay', 'names']))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['budgets', 'cycleDay', 'names', 'net', 'splitFrom'])
+            && request.resource.data.get('net', 0) is int && request.resource.data.get('splitFrom', '') is string)
           // The second person joins once, using the code.
           || (resource.data.open == true && resource.data.members.size() == 1
             && !(me() in resource.data.members)
@@ -89,6 +105,11 @@ service cloud.firestore {
             && request.resource.data.open == false
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'names', 'open']))
         );
+
+      match /trips/{id} {
+        allow read, delete: if isMember();
+        allow create, update: if isMember() && goodTrip(request.resource.data);
+      }
 
       // Joint accounts: both members.
       match /accounts/{id} {
@@ -98,8 +119,9 @@ service cloud.firestore {
 
       match /entries/{id} {
         function goodShared(d) {
-          return d.keys().hasOnly(['kind', 'cents', 'cat', 'note', 'date', 'ts', 'by', 'acct', 'acct2', 'shared'])
-            && d.kind in ['expense', 'transfer'] && d.get('shared', false) is bool && goodEntry(d);
+          return d.keys().hasOnly(['kind', 'cents', 'cat', 'note', 'date', 'ts', 'by', 'acct', 'acct2', 'shared', 'trip', 'cur', 'orig', 'split'])
+            && d.kind in ['expense', 'transfer', 'settle', 'received']
+            && d.get('split', 50) is int && d.get('split', 50) >= 0 && d.get('split', 50) <= 100 && d.get('shared', false) is bool && goodEntry(d);
         }
         // "shared" means only joint accounts were used, so either member may correct it.
         allow read: if isMember();
