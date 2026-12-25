@@ -5,7 +5,9 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
 
     function goodEntry(d) {
-      return d.kind in ['expense', 'income']
+      return d.kind in ['expense', 'income', 'transfer']
+        && d.get('acct', '') is string && d.get('acct', '').size() <= 40
+        && d.get('acct2', '') is string && d.get('acct2', '').size() <= 40
         && d.cents is int && d.cents > 0 && d.cents < 100000000
         && d.cat is string && d.cat.size() > 0 && d.cat.size() <= 40
         && d.note is string && d.note.size() <= 120
@@ -15,6 +17,13 @@ service cloud.firestore {
     function goodPlan(d) {
       return d.budgets is map && d.budgets.size() <= 40
         && d.cycleDay is int && d.cycleDay >= 1 && d.cycleDay <= 28;
+    }
+
+    function goodAccount(d) {
+      return d.keys().hasOnly(['name', 'type', 'bal', 'color', 'ts', 'hidden'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 30
+        && d.type in ['bank', 'card', 'wallet', 'cash']
+        && d.bal is int && d.color is int && d.ts is number && d.hidden is bool;
     }
 
     // Personal: only the owner, always.
@@ -28,8 +37,12 @@ service cloud.firestore {
       match /entries/{id} {
         allow read, delete: if signedIn() && me() == uid;
         allow create, update: if signedIn() && me() == uid
-          && request.resource.data.keys().hasOnly(['kind', 'cents', 'cat', 'note', 'date', 'ts'])
+          && request.resource.data.keys().hasOnly(['kind', 'cents', 'cat', 'note', 'date', 'ts', 'acct', 'acct2'])
           && goodEntry(request.resource.data);
+      }
+      match /accounts/{id} {
+        allow read: if signedIn() && me() == uid;
+        allow create, update: if signedIn() && me() == uid && goodAccount(request.resource.data);
       }
     }
 
@@ -62,19 +75,24 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'names', 'open']))
         );
 
-      match /entries/{id} {
+      // Joint accounts: both members.
+      match /accounts/{id} {
         allow read: if isMember();
-        allow create: if isMember()
-          && request.resource.data.keys().hasOnly(['kind', 'cents', 'cat', 'note', 'date', 'ts', 'by'])
-          && request.resource.data.by == me()
-          && request.resource.data.kind == 'expense'
-          && goodEntry(request.resource.data);
-        allow update: if isMember() && resource.data.by == me()
-          && request.resource.data.keys().hasOnly(['kind', 'cents', 'cat', 'note', 'date', 'ts', 'by'])
-          && request.resource.data.by == me()
-          && request.resource.data.kind == 'expense'
-          && goodEntry(request.resource.data);
-        allow delete: if isMember() && resource.data.by == me();
+        allow create, update: if isMember() && goodAccount(request.resource.data);
+      }
+
+      match /entries/{id} {
+        function goodShared(d) {
+          return d.keys().hasOnly(['kind', 'cents', 'cat', 'note', 'date', 'ts', 'by', 'acct', 'acct2', 'shared'])
+            && d.kind in ['expense', 'transfer'] && d.get('shared', false) is bool && goodEntry(d);
+        }
+        // "shared" means only joint accounts were used, so either member may correct it.
+        allow read: if isMember();
+        allow create: if isMember() && request.resource.data.by == me() && goodShared(request.resource.data);
+        allow update: if isMember() && request.resource.data.by == resource.data.by && goodShared(request.resource.data)
+          && (resource.data.by == me()
+            || (resource.data.get('shared', false) == true && request.resource.data.get('shared', false) == true));
+        allow delete: if isMember() && (resource.data.by == me() || resource.data.get('shared', false) == true);
       }
     }
   }
