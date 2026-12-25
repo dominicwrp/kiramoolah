@@ -1,0 +1,81 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function me() { return request.auth.uid; }
+    function signedIn() { return request.auth != null; }
+
+    function goodEntry(d) {
+      return d.kind in ['expense', 'income']
+        && d.cents is int && d.cents > 0 && d.cents < 100000000
+        && d.cat is string && d.cat.size() > 0 && d.cat.size() <= 40
+        && d.note is string && d.note.size() <= 120
+        && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.ts is number;
+    }
+    function goodPlan(d) {
+      return d.budgets is map && d.budgets.size() <= 40
+        && d.cycleDay is int && d.cycleDay >= 1 && d.cycleDay <= 28;
+    }
+
+    // Personal: only the owner, always.
+    match /users/{uid} {
+      allow get: if signedIn() && me() == uid;
+      allow create, update: if signedIn() && me() == uid
+        && request.resource.data.keys().hasOnly(['name', 'cycleDay', 'budgets', 'householdId'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 40
+        && goodPlan(request.resource.data);
+
+      match /entries/{id} {
+        allow read, delete: if signedIn() && me() == uid;
+        allow create, update: if signedIn() && me() == uid
+          && request.resource.data.keys().hasOnly(['kind', 'cents', 'cat', 'note', 'date', 'ts'])
+          && goodEntry(request.resource.data);
+      }
+    }
+
+    // Household: its two members. The household id is the one-time join code.
+    match /households/{hid} {
+      function isMember() {
+        return signedIn() && me() in get(/databases/$(database)/documents/households/$(hid)).data.members;
+      }
+
+      allow get: if signedIn() && me() in resource.data.members;
+
+      allow create: if signedIn() && hid.size() == 16
+        && request.resource.data.keys().hasOnly(['members', 'names', 'budgets', 'cycleDay', 'open'])
+        && request.resource.data.members == [me()]
+        && request.resource.data.open == true
+        && request.resource.data.names.keys().hasOnly([me()])
+        && goodPlan(request.resource.data);
+
+      allow update: if signedIn() && goodPlan(request.resource.data)
+        && request.resource.data.names.diff(resource.data.names).affectedKeys().hasOnly([me()])
+        && (
+          // A member changes the budget, start day or their own name.
+          (me() in resource.data.members
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['budgets', 'cycleDay', 'names']))
+          // The second person joins once, using the code.
+          || (resource.data.open == true && resource.data.members.size() == 1
+            && !(me() in resource.data.members)
+            && request.resource.data.members == resource.data.members.concat([me()])
+            && request.resource.data.open == false
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'names', 'open']))
+        );
+
+      match /entries/{id} {
+        allow read: if isMember();
+        allow create: if isMember()
+          && request.resource.data.keys().hasOnly(['kind', 'cents', 'cat', 'note', 'date', 'ts', 'by'])
+          && request.resource.data.by == me()
+          && request.resource.data.kind == 'expense'
+          && goodEntry(request.resource.data);
+        allow update: if isMember() && resource.data.by == me()
+          && request.resource.data.keys().hasOnly(['kind', 'cents', 'cat', 'note', 'date', 'ts', 'by'])
+          && request.resource.data.by == me()
+          && request.resource.data.kind == 'expense'
+          && goodEntry(request.resource.data);
+        allow delete: if isMember() && resource.data.by == me();
+      }
+    }
+  }
+}

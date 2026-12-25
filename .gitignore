@@ -1,0 +1,4 @@
+node_modules/
+trial/
+key.json
+*.log
