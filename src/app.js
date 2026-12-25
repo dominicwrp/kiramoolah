@@ -26,8 +26,9 @@ function startApp(store) {
     home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', activity: 'M4 6h16M4 12h16M4 18h10', add: 'M12 5v14M5 12h14',
     plan: 'M12 4a8 8 0 108 8h-8z', setup: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5',
   };
-  const VIEWS = ['home', 'activity', 'add', 'plan', 'setup', 'account'];
-  const TYPES = { bank: 'Bank account', card: 'Credit card', wallet: 'E-wallet', cash: 'Cash' };
+  const VIEWS = ['home', 'activity', 'add', 'plan', 'setup', 'account', 'card'];
+  const TYPES = { bank: 'Bank or debit card', card: 'Credit card', wallet: 'E-wallet', cash: 'Cash' };
+  const TAG = { bank: 'Debit', card: 'Credit', wallet: 'E-wallet', cash: 'Cash' };
   const TICON = { bank: 'M4 10l8-6 8 6M6 10v8M10 10v8M14 10v8M18 10v8M4 20h16', card: 'M3 6h18v12H3zM3 10h18M7 15h3', wallet: 'M7 3h10v18H7zM11 18h2', cash: 'M3 7h18v10H3zM12 14a2 2 0 100-4 2 2 0 000 4z' };
   const COLORS = [['#F2A7A0', '#4A1512', 'Coral'], ['#9BBCF0', '#0E2C5C', 'Blue'], ['#A5D3A0', '#173D16', 'Green'], ['#C9B6EE', '#33215E', 'Purple'], ['#F4C36B', '#4A2F00', 'Gold'], ['#C9CED8', '#272C36', 'Silver'], ['#8FD3CD', '#083B37', 'Teal'], ['#F3B48C', '#4F2408', 'Orange']];
 
@@ -53,7 +54,7 @@ function startApp(store) {
   let db = { status: 'loading', uid: null, profile: null, household: null, accounts: null, joint: null };
   let entries = [];
   const ui = { view: 'home', scope: 'personal', offset: 0, range: 'month', from: '', to: '', menu: false, filter: 'all', q: '', editBudget: false, auth: 'in', err: '', join: false };
-  let draft = null, acct = null, watchKey = '', today = iso(new Date()), toastTimer;
+  let draft = null, acct = null, cardId = '', back = 'home', watchKey = '', today = iso(new Date()), toastTimer;
   const own = () => (db.accounts || []).filter((a) => !a.hidden), joint = () => (db.joint || []).filter((a) => !a.hidden);
   const isJoint = (id) => !!id && (db.joint || []).some((a) => a.id === id);
   const account = (id) => [...(db.accounts || []), ...(db.joint || [])].find((a) => a.id === id);
@@ -126,22 +127,31 @@ function startApp(store) {
     return `<div class="nav3">${arrow('prev', 'Earlier', 'M15 5l-7 7 7 7')}<button type="button" class="when" data-act="menu" aria-expanded="${!!ui.menu}">${c.label}${svg(ui.menu ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6', 18)}</button>${arrow('next', 'Later', 'M9 5l7 7-7 7', ui.offset >= 0)}</div>${menu}`;
   };
   const nameOf = (uid) => uid === db.uid ? 'You' : db.household?.names?.[uid] || 'Partner';
-  const row = (e) => {
+  const row = (e, seen) => {
     const h = e.scope === 'household', inc = e.kind === 'income', tr = e.kind === 'transfer', from = account(e.acct)?.name, to = account(e.acct2)?.name;
+    const gain = inc || (tr && typeof seen === 'string' && e.acct2 === seen);
     const title = tr ? e.note || `${from || nameOf(e.by)} to ${to || nameOf(e.by)}` : e.note || e.cat;
     const bits = [esc(tr ? 'Transfer' : e.note ? e.cat : dlong(e.date))];
     if (tr && e.note) bits.push(esc(`${from || nameOf(e.by)} to ${to || nameOf(e.by)}`));
     if (!tr && from) bits.push(esc(from));
     if (h) bits.push('<span class="tagh">Household</span>');
     if (h && e.by !== db.uid) bits.push(esc(nameOf(e.by)));
-    const inner = `<span class="ic ${tr ? 't' : h ? 'h' : inc ? 'i' : ''}">${svg(ICON[tr ? 'Transfer' : inc ? 'Income' : e.cat] || ICON.Others, 20)}</span><span class="tx"><b>${esc(title)}</b><span class="tiny soft">${bits.join(' · ')}</span></span><span class="am ${inc ? 'plus' : tr ? 'soft' : ''}">${inc ? '+' : ''}${money(e.cents, true)}</span>`;
+    const inner = `<span class="ic ${tr ? 't' : h ? 'h' : inc ? 'i' : ''}">${svg(ICON[tr ? 'Transfer' : inc ? 'Income' : e.cat] || ICON.Others, 20)}</span><span class="tx"><b>${esc(title)}</b><span class="tiny soft">${bits.join(' · ')}</span></span><span class="am ${gain ? 'plus' : tr ? 'soft' : ''}">${gain ? '+' : ''}${money(e.cents, true)}</span>`;
     return canEdit(e) ? `<button type="button" class="item" data-act="edit" data-v="${esc(e.id)}">${inner}</button>` : `<div class="item">${inner}</div>`;
   };
-  const balance = (a) => a.type === 'card' ? a.bal > 0 ? `${money(a.bal, true)} <small>credit</small>` : `${money(-a.bal, true)} <small>to pay</small>` : money(a.bal, true);
+  const balance = (a) => a.type === 'card' ? a.bal < 0 ? `<b class="due">${money(-a.bal, true)} to pay</b>` : a.bal ? `<b>${money(a.bal, true)} credit</b>` : '<b>Nothing to pay</b>' : `<b class="${a.bal < 0 ? 'due' : ''}">${money(a.bal, true)}</b>`;
+  const logo = (a) => `<span class="logo l-${a.type}">${svg(TICON[a.type] || TICON.bank, 18)}</span>`;
+  const face = (a, act) => { const [bg, ink] = COLORS[a.color] || COLORS[5]; return `<button type="button" class="acard" style="background:${bg};color:${ink}" data-act="${act}" data-v="${esc(a.id)}">${logo(a)}<span class="nm">${esc(a.name)}<small>${TAG[a.type]}</small></span>${balance(a)}</button>`; };
+  // What happened on one account in the dates shown.
+  function cardStats(a) {
+    const list = entries.filter((e) => e.acct === a.id || (e.kind === 'transfer' && e.acct2 === a.id)).sort(newest), ex = list.filter((e) => e.kind === 'expense'), by = {};
+    for (const e of ex) by[e.cat] = (by[e.cat] || 0) + e.cents;
+    return { list, spent: sum(ex), cats: Object.entries(by).sort((x, y) => y[1] - x[1]), into: sum(list.filter((e) => e.kind === 'income' || (e.kind === 'transfer' && e.acct2 === a.id))), out: sum(list.filter((e) => e.kind === 'transfer' && e.acct === a.id)) };
+  }
   function accountsCard(j) {
     if (!(j ? db.joint : db.accounts)) return '';
     const list = j ? joint() : own(), total = list.reduce((t, a) => t + a.bal, 0);
-    return `<section class="stack" style="gap:10px"><div class="row"><h2>${j ? 'Joint accounts' : 'My accounts'}</h2><button type="button" class="link" data-act="newacct" data-v="${j ? 'joint' : 'own'}">Add</button></div>${list.length ? `<div class="wallet">${list.map((a) => { const [bg, ink] = COLORS[a.color] || COLORS[5]; return `<button type="button" class="acard" style="background:${bg};color:${ink}" data-act="openacct" data-v="${esc(a.id)}">${svg(TICON[a.type] || TICON.bank, 20)}<span>${esc(a.name)}</span><b>${balance(a)}</b></button>`; }).join('')}</div>
+    return `<section class="stack" style="gap:10px"><div class="row"><h2>${j ? 'Joint accounts' : 'My accounts'}</h2>${list.length ? '<button type="button" class="link" data-act="go" data-v="setup">Manage</button>' : `<button type="button" class="link" data-act="newacct" data-v="${j ? 'joint' : 'own'}">Add</button>`}</div>${list.length ? `<div class="wallet">${list.map((a) => face(a, 'openacct')).join('')}</div>
       <div class="row small soft"><span>${j ? 'Together' : 'Money you have'}${list.some((a) => a.type === 'card') ? ', minus card bills' : ''}</span><b>${money(total, true)}</b></div>` : `<div class="card soft">${j ? 'Add an account or card you both use. Both of you can see and edit it.' : 'Add your bank, cards, e-wallet or cash to track what you have. Only you can see these.'}</div>`}</section>`;
   }
   const newest = (a, b) => b.date.localeCompare(a.date) || (b.ts || 0) - (a.ts || 0);
@@ -161,6 +171,18 @@ function startApp(store) {
   const inviteCard = () => ui.join ? noHousehold() : `<div class="card stack"><h2>Invite your partner</h2><p class="soft">They sign up in the app, open Household, choose “I have a code” and enter this. It works once.</p><div class="code">${esc(codeText())}</div><button type="button" class="btn alt" data-act="copycode">Copy code</button><button type="button" class="link" data-act="switchon">Join your partner’s household instead</button></div>`;
 
   // ---------- screens ----------
+  const when = (c) => c.now ? { today: 'Today', week: 'This week', month: 'This month' }[c.kind] : c.label;
+  function cardView() {
+    const a = account(cardId), c = span(), t = cardStats(a), card = a.type === 'card', [bg, ink] = COLORS[a.color] || COLORS[5];
+    const three = card ? [['To pay now', Math.max(0, -a.bal), 'over'], ['Spent', t.spent], ['Paid off', t.into]] : [['Left now', a.bal, a.bal < 0 ? 'over' : ''], ['Spent', t.spent], ['Money in', t.into]];
+    const left = `<section class="bigcard" style="background:${bg};color:${ink}"><div class="row">${logo(a)}<span class="kind">${TAG[a.type]}${isJoint(a.id) ? ' · Joint' : ''}</span></div><div class="big">${esc(a.name)}</div></section>
+      <div class="card three">${three.map(([n, v, k]) => `<div><span class="tiny soft">${n}</span><b class="${k && v ? 'over' : ''}">${money(v, true)}</b></div>`).join('')}</div>
+      ${t.out ? `<p class="small soft">${money(t.out, true)} was also moved to other accounts.</p>` : ''}
+      ${t.cats.length ? `<h2>Where it went</h2><div class="list">${t.cats.map(([n, v]) => `<div class="cat"><div class="row"><b>${esc(n)}</b><span><b>${money(v, true)}</b> <span class="soft">${Math.round(v / t.spent * 100)}%</span></span></div><div class="bar"><i style="width:${v / t.spent * 100}%"></i></div></div>`).join('')}</div>` : ''}`;
+    const log = `<div class="stack"><div class="row"><h2>${esc(a.name)} · ${esc(when(c))}</h2><span class="small soft">${t.list.length} ${t.list.length === 1 ? 'entry' : 'entries'}</span></div>${t.list.length ? `<div class="list">${t.list.map((e) => row(e, a.id)).join('')}</div>` : '<div class="card soft">Nothing logged with this account in these dates.</div>'}</div>`;
+    return `<div class="row"><button type="button" class="link backlink" data-act="go" data-v="home">${svg('M15 5l-7 7 7 7', 20)}Home</button></div>${period()}<div class="cols"><div class="stack">${left}</div>${log}</div>`;
+  }
+
   function home() {
     const c = span(), now = c.now && (c.kind === 'month' || c.kind === 'week'), hh = ui.scope === 'household';
     const head = `<div class="row"><h1>Home</h1><span class="small soft">${new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}</span></div>${scopeSeg()}`;
@@ -183,8 +205,8 @@ function startApp(store) {
     const three = hh ? '' : `<div class="card three"><div><span class="tiny soft">Money in</span><b>${money(t.income)}</b></div><div><span class="tiny soft">Money out</span><b>${money(t.out)}</b></div><div><span class="tiny soft">Kept</span><b>${money(t.income - t.out)}</b></div></div>
       ${t.paidHH || t.topup ? `<p class="small soft">Money out includes ${[t.paidHH && `${money(t.paidHH)} you paid for the household`, t.topup && `${money(t.topup)} moved to a joint account`].filter(Boolean).join(' and ')}.</p>` : ''}`;
     const setb = hasBudget ? '' : `<button type="button" class="btn" data-act="setbudget">Set a budget</button>`;
-    const feed = entries.filter((e) => hh ? e.scope === 'household' : e.scope === 'personal' || (e.by === db.uid && !e.shared)).sort(newest).slice(0, 6);
-    const recent = `<div class="stack"><div class="row"><h2>Recent</h2><button type="button" class="link" data-act="go" data-v="activity">See all</button></div>${feed.length ? `<div class="list">${feed.map(row).join('')}</div>` : `<div class="card soft">Nothing logged ${now ? 'yet. Tap + to add one.' : 'in these dates.'}</div>`}</div>`;
+    const feed = entries.filter((e) => hh ? e.scope === 'household' : e.scope === 'personal' || (e.by === db.uid && !e.shared)).sort(newest), few = feed.slice(0, 6);
+    const recent = `<div class="stack"><div class="row"><h2>${esc(when(c))}</h2><button type="button" class="link" data-act="go" data-v="activity">${feed.length > few.length ? `See all ${feed.length}` : 'Activity'}</button></div>${few.length ? `<div class="list">${few.map(row).join('')}</div>` : `<div class="card soft">Nothing logged ${c.now ? 'yet. Tap + to add one.' : 'in these dates.'}</div>`}</div>`;
     const left = hero + three + setb + accountsCard(hh) + (hh && db.household.members.length < 2 ? inviteCard() : '') + (hh && t.limit ? `<h2>Shared budgets</h2><div class="list">${catRows(t, 'household')}</div>` : '');
     return head + period() + `<div class="cols"><div class="stack">${left}</div>${recent}</div>`;
   }
@@ -239,12 +261,15 @@ function startApp(store) {
       + `<button type="button" class="btn ${t.limit ? 'alt' : ''}" data-act="setbudget">${Object.keys(t.monthly).length ? 'Edit monthly budget' : 'Set a budget'}</button>`;
   }
 
+  const manage = (j) => `<div class="card stack"><h2>${j ? 'Joint accounts' : 'My accounts'}</h2><p class="soft">${j ? 'Both of you can see and edit these.' : 'Only you can see these.'} Tap one to change its name, balance or colour.</p>${(j ? joint() : own()).map((a) => `<button type="button" class="mrow" data-act="editacct" data-v="${esc(a.id)}"><i style="background:${(COLORS[a.color] || COLORS[5])[0]}"></i><span><b>${esc(a.name)}</b><small>${TAG[a.type]}</small></span>${balance(a)}<em>Edit</em></button>`).join('')}<button type="button" class="btn alt" data-act="newacct" data-v="${j ? 'joint' : 'own'}">Add ${j ? 'a joint' : 'an'} account</button></div>`;
+
   function setup() {
     const h = db.household, trial = store.mode === 'trial';
     return `<h1>Settings</h1>
       <form class="card stack" data-form="profile"><label class="field">Your name<input id="pname" maxlength="40" autocomplete="name" value="${esc(db.profile.name)}" required></label>
       <button class="btn alt">Save</button></form>
       ${!h ? noHousehold() : h.members.length < 2 ? inviteCard() : `<div class="card"><h2>Household</h2><p class="soft" style="margin-top:6px">${h.members.map((m) => esc(m === db.uid ? 'You' : h.names[m] || 'Partner')).join(' and ')}</p></div>`}
+      ${db.accounts ? manage(false) : ''}${h && db.joint ? manage(true) : ''}
       <div class="card stack"><h2>Backup</h2><p class="soft">Save every entry as a file that opens in Excel. Do this about once a month. Restoring the same file never creates duplicates or changes your account balances.</p><button type="button" class="btn alt" data-act="export">Export entries</button><label class="btn alt" for="file" tabindex="0" id="filelabel">Restore from a file</label><input id="file" type="file" accept=".csv,text/csv" hidden></div>
       ${trial ? `<div class="card stack"><h2>Trial data</h2><p class="soft">Clear the examples to try it with your own spending.</p><button type="button" class="btn alt" data-act="wipe">Clear everything</button><button type="button" class="btn alt" data-act="reseed">Bring back the examples</button></div>`
       : `<div class="card stack"><h2>Put it on your phone</h2><p class="soft"><b>iPhone:</b> open this page in Safari, tap Share, then Add to Home Screen.<br><b>Android:</b> open it in Chrome, tap the menu, then Install app or Add to Home screen.<br><b>Laptop:</b> use the install icon in the Chrome or Edge address bar.</p></div><button type="button" class="btn bad" data-act="signout">Sign out</button>`}`;
@@ -272,12 +297,12 @@ function startApp(store) {
     if (db.status === 'loading') { root.innerHTML = '<main class="auth"><p class="soft" role="status">Opening KiraMoolah…</p></main>'; return; }
     if (db.status === 'signedout') { if (!fromData || !root.querySelector('form[data-form=auth]')) root.innerHTML = auth(); return; }
     if (ui.view === 'add' && !draft) draft = blank();
-    if (ui.view === 'account' && !acct) ui.view = 'home';
-    const body = { home, activity, add, plan, setup, account: accountForm }[ui.view]();
-    const hh = (ui.view === 'home' || ui.view === 'plan') && ui.scope === 'household';
-    const tab = (v, t) => `<button type="button" data-act="go" data-v="${v}" class="${v === 'add' ? 'add' : ''}" ${ui.view === v ? 'aria-current="page"' : ''} ${v === 'add' ? 'aria-label="Add entry"' : ''}>${svg(NAV[v], v === 'add' ? 28 : 24, v === 'add' ? 2.6 : 2)}<span>${t}</span></button>`;
+    if ((ui.view === 'account' && !acct) || (ui.view === 'card' && !account(cardId))) ui.view = 'home';
+    const body = { home, activity, add, plan, setup, account: accountForm, card: cardView }[ui.view]();
+    const hh = ((ui.view === 'home' || ui.view === 'plan') && ui.scope === 'household') || (ui.view === 'card' && isJoint(cardId));
+    const tab = (v, t) => `<button type="button" data-act="go" data-v="${v}" class="${v === 'add' ? 'add' : ''}" ${ui.view === v || (v === 'home' && ui.view === 'card') || (v === 'setup' && ui.view === 'account') ? 'aria-current="page"' : ''} ${v === 'add' ? 'aria-label="Add entry"' : ''}>${svg(NAV[v], v === 'add' ? 28 : 24, v === 'add' ? 2.6 : 2)}<span>${t}</span></button>`;
     const status = store.mode === 'trial' ? '<div class="pill">Trial with made-up entries. Anything you add stays in this browser only.</div>' : navigator.onLine ? '' : '<div class="pill" role="status">Offline. New entries are saved here and sync later.</div>';
-    root.innerHTML = `<div class="app in ${hh ? 'hh' : ''} ${ui.view === 'add' || ui.view === 'account' ? 'adding' : ''}"><nav class="tabs" aria-label="Main"><div class="big brand">KiraMoolah</div>${tab('home', 'Home')}${tab('activity', 'Activity')}${tab('add', 'Add entry')}${tab('plan', 'Budget')}${tab('setup', 'Settings')}</nav><main class="${ui.view === 'home' ? '' : 'narrow'} ${ui.view}v">${ui.view === 'add' ? '' : status}${body}</main></div>`;
+    root.innerHTML = `<div class="app in ${hh ? 'hh' : ''} ${ui.view === 'add' || ui.view === 'account' ? 'adding' : ''}"><nav class="tabs" aria-label="Main"><div class="big brand">KiraMoolah</div>${tab('home', 'Home')}${tab('activity', 'Activity')}${tab('add', 'Add entry')}${tab('plan', 'Budget')}${tab('setup', 'Settings')}</nav><main class="${ui.view === 'home' || ui.view === 'card' ? '' : 'narrow'} ${ui.view}v">${ui.view === 'add' ? '' : status}${body}</main></div>`;
     root.querySelectorAll('.pay [aria-pressed=true]').forEach((b) => { b.parentNode.scrollLeft = b.offsetLeft - b.parentNode.offsetLeft - 20; });
     if (key) { const el = root.querySelector(key); el?.focus({ preventScroll: true }); if (sel !== null) el?.setSelectionRange(sel, sel); }
   }
@@ -290,7 +315,10 @@ function startApp(store) {
   const fail = (e) => { console.error(e); toast(e?.friendly || 'That didn’t save. Please try again.'); };
   function go(v, keep) {
     if (!VIEWS.includes(v)) v = 'home';
-    if (v !== 'add') draft = null; else if (!keep) draft = blank();
+    if (v !== 'add') draft = null; else {
+      if (ui.view !== 'add') back = ['home', 'activity', 'card'].includes(ui.view) ? ui.view : 'home';
+      if (!keep) { draft = blank(); if (ui.view === 'card') { draft.scope = isJoint(cardId) ? 'household' : 'personal'; draft.acct = cardId; } }
+    }
     if (v !== 'account') acct = null;
     if (v === 'plan' && ui.range !== 'week' && ui.range !== 'month') { ui.range = 'month'; ui.offset = 0; }
     ui.view = v; ui.menu = false; ui.editBudget = false; ui.join = false;
@@ -313,7 +341,7 @@ function startApp(store) {
     const e = { id: draft.id || newId(), kind: draft.kind, scope, cents: draft.cents, cat: tr ? 'Transfer' : draft.cat, note: draft.note.trim(), date: draft.date, by: prev?.by || db.uid, ts: prev?.ts || Date.now(), acct: draft.acct || '', acct2: tr ? draft.acct2 : '', shared };
     store.put([e], prev && prev.scope !== e.scope ? [prev] : [], balanceMoves([e], prev ? [prev] : [])).catch(fail);
     if (!prev) rememberUsed(e);
-    go('home');
+    go(back);
     const c = span();
     toast(e.date < iso(c.start) || e.date > iso(c.end) ? `Saved under ${dlong(e.date)}, which isn’t in the dates shown.` : 'Saved');
   }
@@ -337,10 +365,11 @@ function startApp(store) {
     },
     acct: (v) => pickAcct('acct', v), acct2: (v) => pickAcct('acct2', v),
     newacct: (v) => { acct = { id: null, joint: v === 'joint', name: '', type: 'bank', bal: null, color: (v === 'joint' ? joint() : own()).length % COLORS.length }; go('account'); },
-    openacct: (id) => { const a = account(id); if (a) { acct = { ...a, joint: isJoint(id) }; go('account'); } },
-    rmacct: () => { const a = acct; store.saveAccount(a.joint, a.id, { hidden: true }).catch(fail); go('home'); toast(`${a.name} removed. Its entries stay.`, () => store.saveAccount(a.joint, a.id, { hidden: false }).catch(fail)); },
-    cat: (v) => { draft.cat = v; root.querySelectorAll('.cats button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === v)); }, key: tapKey, save: saveDraft, cancel: () => go('home'),
-    delete: () => { const e = draft.prev; store.put([], [e], balanceMoves([], [e])).catch(fail); go('home'); toast('Deleted', () => store.put([e], [], balanceMoves([e], [])).catch(fail)); },
+    openacct: (id) => { cardId = id; go('card'); },
+    editacct: (id) => { const a = account(id); if (a) { acct = { ...a, joint: isJoint(id) }; go('account'); } },
+    rmacct: () => { const a = acct; store.saveAccount(a.joint, a.id, { hidden: true }).catch(fail); go('setup'); toast(`${a.name} removed. Its entries stay.`, () => store.saveAccount(a.joint, a.id, { hidden: false }).catch(fail)); },
+    cat: (v) => { draft.cat = v; root.querySelectorAll('.cats button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === v)); }, key: tapKey, save: saveDraft, cancel: () => go(ui.view === 'account' ? 'setup' : back),
+    delete: () => { const e = draft.prev; store.put([], [e], balanceMoves([], [e])).catch(fail); go(back); toast('Deleted', () => store.put([e], [], balanceMoves([e], [])).catch(fail)); },
     setbudget: () => { if (ui.view !== 'plan') go('plan'); ui.editBudget = true; draw(); }, budgetoff: () => { ui.editBudget = false; draw(); },
     switchon: () => { ui.join = true; draw(); toast('Entries already in your own household won’t move across.'); }, joinon: () => { ui.join = true; draw(); }, joinoff: () => { ui.join = false; draw(); },
     mkhouse: () => store.createHousehold().catch(fail),
@@ -383,7 +412,7 @@ function startApp(store) {
         // Only write the balance if it was changed here, so it can't undo entries saved meanwhile.
         if (!a.id || bal !== a.bal) data.bal = bal;
         store.saveAccount(a.joint, a.id || newId(), a.id ? data : { ...data, ts: Date.now(), hidden: false }, !a.id).catch(fail);
-        ui.scope = a.joint ? 'household' : 'personal'; go('home'); toast('Account saved');
+        go('setup'); toast('Account saved');
       } else if (f.dataset.form === 'dates') {
         const [a, b] = [v('from'), v('to')].sort();
         document.activeElement?.blur(); Object.assign(ui, { from: a, to: b, range: 'custom', offset: 0, menu: false }); rewatch(); draw();

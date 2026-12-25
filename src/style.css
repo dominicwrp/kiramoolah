@@ -58,9 +58,14 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:ro
 .card .chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.card .chips button{background:var(--bg)}
 .chips button[aria-pressed=true],.card .chips button[aria-pressed=true]{background:var(--ink);color:#fff}
 .wallet{position:relative;z-index:0}
-.acard{display:flex;align-items:center;gap:12px;width:100%;min-height:62px;padding:12px 16px 24px;border-radius:18px;text-align:left;font-weight:600;border:2px solid var(--bg);margin-top:-16px;position:relative}
-.acard:first-child{margin-top:0}.acard:last-child{min-height:54px;padding-bottom:14px}.acard:focus-visible{z-index:1}
-.acard span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.acard b{white-space:nowrap}.acard small{font-size:13px;font-weight:600}
+.acard{display:flex;align-items:center;gap:12px;width:100%;min-height:70px;padding:10px 14px 26px;border-radius:18px;text-align:left;font-weight:600;border:2px solid var(--bg);margin-top:-16px;position:relative}
+.acard:first-child{margin-top:0}.acard:last-child{min-height:54px;padding-bottom:10px}.acard:focus-visible{z-index:1}
+.acard b{white-space:nowrap}.nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.2}.nm small{display:block;font-size:13px;font-weight:400}
+.logo{flex:none;width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:rgb(255 255 255/.55)}.logo.l-card{background:var(--ink);color:#fff}
+.due{background:#fff;color:var(--bad);border-radius:9px;padding:2px 8px;font-size:15px}
+.bigcard{border-radius:22px;padding:18px;display:flex;flex-direction:column;gap:34px}.bigcard .big{font-size:26px;overflow-wrap:anywhere}.kind{font-weight:600;font-size:14px}
+.backlink{display:inline-flex;align-items:center;gap:4px}
+.mrow{display:flex;align-items:center;gap:10px;width:100%;min-height:56px;text-align:left;border-top:1px solid var(--rule)}.mrow>i{flex:none;width:14px;height:34px;border-radius:5px}.mrow span{flex:1}.mrow span b{display:block;overflow-wrap:anywhere}.mrow small{color:var(--soft);font-size:13px}.mrow>b{font-size:14px;white-space:nowrap}.mrow .due{padding:0}.mrow em{font-style:normal;font-weight:600;color:var(--blue)}
 .pay{display:flex;align-items:center;gap:10px}.pay>span{flex:none;width:62px}.pay .chips{flex:1;flex-wrap:nowrap;overflow-x:auto;padding:3px;margin:-3px}.pay .chips button{flex:none}.chips small{font-size:12px;font-weight:400}
 .savebar{position:sticky;z-index:2;bottom:0;background:var(--bg);padding:8px 0 calc(8px + env(safe-area-inset-bottom));margin-bottom:-8px}
 .swatches{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:10px}.swatches legend{margin-bottom:8px}
