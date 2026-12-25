@@ -476,6 +476,7 @@ function startApp(store) {
       <button class="btn alt">Save</button></form>
       ${!h ? noHousehold() : h.members.length < 2 ? inviteCard() : `<div class="card"><h2>Household</h2><p class="soft" style="margin-top:6px">${h.members.map((m) => esc(m === db.uid ? 'You' : h.names[m] || 'Partner')).join(' and ')}</p></div>`}
       ${h && h.members.length > 1 ? `<label class="card row"><span><b>Keep track of who owes whom</b><br><span class="small soft">Household spending is shared half each unless you say otherwise. Joint accounts and earlier entries don’t count. This applies to both of you.</span></span><input type="checkbox" class="switch" id="splitonoff" ${h.splitFrom ? 'checked' : ''}></label>` : ''}
+      <label class="card row"><span><b>Open on the Add screen</b><br><span class="small soft">For logging quickly, for example from a shortcut. Tap Cancel to reach Home. On this device only.</span></span><input type="checkbox" class="switch" id="startadd" ${startsOnAdd() ? 'checked' : ''}></label>
       <div class="card stack"><h2>Appearance</h2>${seg('look', look(), [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']])}</div>
       ${savedCard('Repeating', 'These add themselves when you open the app on or after the date. Tap one to change, pause or remove it.', repeats())}${savedCard('Quick adds', 'One tap on Home logs these. Tap one here to change or remove it.', quicks())}
       ${db.accounts ? manage(false) : ''}${h && db.joint ? manage(true) : ''}
@@ -497,6 +498,8 @@ function startApp(store) {
   // ---------- appearance ----------
   const LOOK = 'kiramoolah-look', html = document.documentElement, wantsDark = matchMedia('(prefers-color-scheme: dark)');
   const look = () => { try { return localStorage.getItem(LOOK) || 'auto'; } catch { return 'auto'; } };
+  const START = 'kiramoolah-start', startsOnAdd = () => { try { return localStorage.getItem(START) === 'add'; } catch { return false; } };
+  let hiddenAt = 0;
   function applyLook() {
     const l = look(), dark = l === 'dark' || (l === 'auto' && (html.dataset.theme ? html.dataset.theme === 'dark' : wantsDark.matches));
     html.classList.toggle('dark', dark); html.classList.toggle('light', !dark);
@@ -630,6 +633,7 @@ function startApp(store) {
   });
   root.addEventListener('change', (ev) => {
     if (ev.target.id === 'tcur') { $('#tcurname').textContent = ev.target.value; $('#tratebox').hidden = ev.target.value === 'SGD'; $('#trate').value = ''; }
+    if (ev.target.id === 'startadd') { try { localStorage.setItem(START, ev.target.checked ? 'add' : ''); } catch {} }
     if (ev.target.id === 'splitonoff') store.saveHousehold({ splitFrom: ev.target.checked ? iso(new Date()) : '' }).then(() => {}, fail);
     if (ev.target.id === 'atype') $('#ballabel').textContent = ev.target.value === 'card' ? 'Amount to pay now' : 'Balance now'; if (ev.target.id === 'file' && ev.target.files[0]) importCsv(ev.target.files[0]).catch(fail); });
   root.addEventListener('submit', async (ev) => {
@@ -708,6 +712,12 @@ function startApp(store) {
   }
   addEventListener('hashchange', () => { if (location.hash.startsWith('#add/')) return fromLink(); const v = location.hash.slice(1); if (v !== ui.view && VIEWS.includes(v)) go(v); });
   for (const e of ['online', 'offline']) addEventListener(e, () => draw(true));
+  // Coming back after a minute away counts as opening the app again, unless something is half-typed.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    const busy = draft && (draft.base || draft.note || draft.prev || draft.saved) || acct || trip || ui.editBudget || /INPUT|SELECT/.test(document.activeElement?.tagName);
+    if (startsOnAdd() && db.status === 'ready' && hiddenAt && Date.now() - hiddenAt > 60000 && !busy) go('add');
+  });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && iso(new Date()) !== today) { today = iso(new Date()); watchKey = ''; hist = null; rewatch(); draw(true); if (db.status === 'ready') addDue(); } });
 
   // ---------- backup ----------
@@ -748,7 +758,7 @@ function startApp(store) {
   }
 
   // ---------- start ----------
-  const h0 = location.hash.slice(1); if (VIEWS.includes(h0)) ui.view = h0;
+  const h0 = location.hash.slice(1); if (VIEWS.includes(h0)) ui.view = h0; if (startsOnAdd()) ui.view = 'add';
   draw();
   let house = null;
   store.init((next) => { const was = db.status; db = next; if (db.status !== 'ready') { watchKey = ''; entries = []; hist = null; } else if (was && (next.profile.householdId || '') !== house) { house = next.profile.householdId || ''; hist = null; } rewatch(); if (db.status === 'ready') { addDue(); if (ui.view === 'insights' || ui.view === 'add') loadHistory(); } draw(was === db.status); if (db.status === 'ready' && location.hash.startsWith('#add/')) fromLink();
