@@ -26,6 +26,17 @@ service cloud.firestore {
         && d.bal is int && d.color is int && d.ts is number && d.hidden is bool;
     }
 
+    // Quick adds and repeating entries
+    function goodSaved(d) {
+      return d.keys().hasOnly(['type', 'kind', 'scope', 'cents', 'cat', 'note', 'acct', 'acct2', 'every', 'next', 'day', 'on', 'ts'])
+        && d.type in ['quick', 'repeat'] && d.kind in ['expense', 'income', 'transfer'] && d.scope in ['personal', 'household']
+        && d.cents is int && d.cents > 0 && d.cents < 100000000
+        && d.cat is string && d.cat.size() <= 40 && d.note is string && d.note.size() <= 120
+        && d.acct is string && d.acct.size() <= 40 && d.acct2 is string && d.acct2.size() <= 40
+        && d.every in ['', 'week', 'month', 'year'] && d.next is string && d.next.size() <= 10
+        && d.day is int && d.on is bool && d.ts is number;
+    }
+
     // Personal: only the owner, always.
     match /users/{uid} {
       allow get: if signedIn() && me() == uid;
@@ -43,6 +54,10 @@ service cloud.firestore {
       match /accounts/{id} {
         allow read: if signedIn() && me() == uid;
         allow create, update: if signedIn() && me() == uid && goodAccount(request.resource.data);
+      }
+      match /saved/{id} {
+        allow read, delete: if signedIn() && me() == uid;
+        allow create, update: if signedIn() && me() == uid && goodSaved(request.resource.data);
       }
     }
 
