@@ -56,7 +56,7 @@ export function cloudStore(config) {
         const ref = doc(db, 'users', uid);
         let had;
         offProfile = onSnapshot(ref, (s) => {
-          if (!s.exists()) { if (!s.metadata.fromCache) setDoc(ref, { name: (newName || u.email.split('@')[0]).slice(0, 40), cycleDay: 25, budgets: {}, householdId: null }).catch(lost); return; }
+          if (!s.exists()) { if (!s.metadata.fromCache) setDoc(ref, { name: (newName || u.email.split('@')[0]).slice(0, 40), cycleDay: 1, budgets: {}, householdId: null }).catch(lost); return; }
           profile = s.data();
           if (had !== profile.householdId) { had = profile.householdId; listenHouse(had); } else send();
         }, lost);
@@ -77,10 +77,10 @@ export function cloudStore(config) {
     },
     saveProfile: (p) => updateDoc(doc(db, 'users', uid), p),
     saveHousehold: ({ name, ...p }) => updateDoc(doc(db, 'households', profile.householdId), { ...p, ...(name ? { [`names.${uid}`]: name } : {}) }),
-    async createHousehold(cycleDay) {
+    async createHousehold() {
       needNet();
       const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => abc[b % 32]).join('');
-      await setDoc(doc(db, 'households', id), { members: [uid], names: { [uid]: profile.name }, budgets: {}, cycleDay, open: true });
+      await setDoc(doc(db, 'households', id), { members: [uid], names: { [uid]: profile.name }, budgets: {}, cycleDay: 1, open: true });
       await updateDoc(doc(db, 'users', uid), { householdId: id });
     },
     async joinHousehold(id) {
