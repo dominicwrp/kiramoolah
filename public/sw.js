@@ -1,4 +1,4 @@
-const CACHE = 'kira-d9df4985bf', FILES = ["/","/app.js","/bricolage-grotesque-700.woff2","/figtree-400.woff2","/figtree-600.woff2","/figtree-700.woff2","/icon-180.png","/icon-192.png","/icon-512.png","/icon-mask.png","/manifest.webmanifest","/style.css"];
+const CACHE = 'kira-792209d45b', FILES = ["/","/app.js","/figtree-400.woff2","/figtree-600.woff2","/figtree-700.woff2","/icon-180.png","/icon-192.png","/icon-512.png","/icon-mask.png","/manifest.webmanifest","/style.css"];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((n) => n.startsWith('kira-') && n !== CACHE).map((n) => caches.delete(n)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
