@@ -20,6 +20,7 @@ function startApp(store) {
     Others: 'M6 12h.01M12 12h.01M18 12h.01',
     Income: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16',
   };
+  const ONCE_A_MONTH = ['Bills', 'Loans']; // not split into weekly amounts
   const NAV = {
     home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', activity: 'M4 6h16M4 12h16M4 18h10', add: 'M12 5v14M5 12h14',
     plan: 'M12 4a8 8 0 108 8h-8z', setup: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5',
@@ -47,19 +48,29 @@ function startApp(store) {
   // ---------- state ----------
   let db = { status: 'loading', uid: null, profile: null, household: null };
   let entries = [];
-  const ui = { view: 'home', scope: 'personal', offset: 0, filter: 'all', q: '', editBudget: false, auth: 'in', err: '', join: false };
+  const ui = { view: 'home', scope: 'personal', offset: 0, range: 'month', from: '', to: '', menu: false, filter: 'all', q: '', editBudget: false, auth: 'in', err: '', join: false };
   let draft = null, watchKey = '', today = iso(new Date()), toastTimer;
   const blank = () => ({ cents: 0, kind: 'expense', scope: ui.scope, cat: null, note: '', date: iso(new Date()) });
-  const cycleDay = () => db.household?.cycleDay || db.profile?.cycleDay || 25;
-  function cycle(off = ui.offset) {
-    const n = new Date(), day = cycleDay(), back = n.getDate() < day ? -1 : 0;
-    const start = new Date(n.getFullYear(), n.getMonth() + back + off, day);
-    const end = new Date(n.getFullYear(), n.getMonth() + back + off + 1, day - 1);
-    return { start, end, days: dayGap(start, end) + 1, label: `${dshort(start)} – ${dshort(end)}` };
+  // The dates on screen: a calendar month (default), Monday-to-Sunday week, one day, or a custom range.
+  function span() {
+    const n = new Date(), y = n.getFullYear(), m = n.getMonth(), d = n.getDate(), o = ui.offset, kind = ui.range;
+    let start, end, label;
+    if (kind === 'today') { start = end = new Date(y, m, d + o); label = dlong(iso(start)); }
+    else if (kind === 'week') { start = new Date(y, m, d - (n.getDay() + 6) % 7 + 7 * o); end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6); }
+    else if (kind === 'custom') { start = parse(ui.from); end = parse(ui.to); }
+    else { start = new Date(y, m + o, 1); end = new Date(y, m + o + 1, 0); label = start.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }); }
+    const now = kind !== 'custom' && o === 0, yr = start.getFullYear() !== y || end.getFullYear() !== y ? ` ${end.getFullYear()}` : '';
+    return { start, end, now, kind, days: dayGap(start, end) + 1, label: label || `${dshort(start)} – ${dshort(end)}${yr}` };
+  }
+  // A week's share of a monthly limit, to the nearest dollar. Weeks across two months use both month lengths.
+  function weekShare(limit) {
+    const { start } = span(); let t = 0;
+    for (let i = 0; i < 7; i++) { const x = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i); t += limit / new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate(); }
+    return Math.round(t / 100) * 100;
   }
   function rewatch() {
     if (db.status !== 'ready') return;
-    const c = cycle(), key = [iso(c.start), iso(c.end), db.profile.householdId || '', db.uid].join();
+    const c = span(), key = [iso(c.start), iso(c.end), db.profile.householdId || '', db.uid].join();
     if (key === watchKey) return;
     watchKey = key; entries = [];
     store.watch(iso(c.start), iso(c.end), (list) => { entries = list; draw(true); });
@@ -70,20 +81,26 @@ function startApp(store) {
   function totals(scope) {
     const ex = entries.filter((e) => e.kind === 'expense');
     const own = ex.filter((e) => e.scope === scope);
-    const budgets = (scope === 'household' ? db.household?.budgets : db.profile?.budgets) || {};
+    const monthly = (scope === 'household' ? db.household?.budgets : db.profile?.budgets) || {};
+    const budgets = ui.range === 'month' ? monthly : ui.range === 'week' ? Object.fromEntries(Object.entries(monthly).filter(([c]) => !ONCE_A_MONTH.includes(c)).map(([c, v]) => [c, weekShare(v)])) : {};
     const byCat = {};
     for (const e of own) byCat[e.cat] = (byCat[e.cat] || 0) + e.cents;
     const limit = Object.values(budgets).reduce((a, b) => a + b, 0);
     const used = Object.keys(budgets).reduce((t, c) => t + (byCat[c] || 0), 0);
     const mine = ex.filter((e) => e.scope === 'household' && e.by === db.uid);
     const income = sum(entries.filter((e) => e.kind === 'income'));
-    return { own, budgets, byCat, limit, used, left: limit - used, spent: sum(own), free: sum(own) - used, paidHH: sum(mine), income, out: sum(ex.filter((e) => e.scope === 'personal')) + sum(mine) };
+    return { own, monthly, budgets, byCat, limit, used, left: limit - used, spent: sum(own), free: sum(own) - used, paidHH: sum(mine), income, out: sum(ex.filter((e) => e.scope === 'personal')) + sum(mine) };
   }
 
   // ---------- shared pieces ----------
   const seg = (act, val, opts) => `<div class="seg">${opts.map(([v, t, c]) => `<button type="button" class="${c || ''}" data-act="${act}" data-v="${v}" aria-pressed="${v === val}">${t}</button>`).join('')}</div>`;
   const scopeSeg = () => seg('scope', ui.scope, [['personal', 'Personal'], ['household', 'Household', 'h']]);
-  const period = () => `<div class="nav3"><button type="button" class="round" data-act="prev" aria-label="Previous month">${svg('M15 5l-7 7 7 7')}</button><span>${cycle().label}</span><button type="button" class="round" data-act="next" aria-label="Next month" ${ui.offset >= 0 ? 'disabled' : ''}>${svg('M9 5l7 7-7 7')}</button></div>`;
+  const period = () => {
+    const c = span(), plan = ui.view === 'plan', opts = [['today', 'Today'], ['week', 'This week'], ['month', 'This month'], ['custom', 'Custom']].filter(([v]) => !plan || v === 'week' || v === 'month');
+    const arrow = (act, label, d, off) => c.kind === 'custom' ? '<span></span>' : `<button type="button" class="round" data-act="${act}" aria-label="${label}" ${off ? 'disabled' : ''}>${svg(d)}</button>`;
+    const menu = ui.menu ? `<div class="card stack"><div class="chips">${opts.map(([v, t]) => `<button type="button" data-act="range" data-v="${v}" aria-pressed="${(ui.menu === 'custom' ? 'custom' : c.kind) === v}">${t}</button>`).join('')}</div>${ui.menu === 'custom' ? `<form data-form="dates" class="stack"><div class="two"><label class="field">From<input type="date" id="from" value="${ui.from || iso(c.start)}" required></label><label class="field">To<input type="date" id="to" value="${ui.to || iso(new Date())}" required></label></div><button class="btn">Show these dates</button></form>` : ''}</div>` : '';
+    return `<div class="nav3">${arrow('prev', 'Earlier', 'M15 5l-7 7 7 7')}<button type="button" class="when" data-act="menu" aria-expanded="${!!ui.menu}">${c.label}${svg(ui.menu ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6', 18)}</button>${arrow('next', 'Later', 'M9 5l7 7-7 7', ui.offset >= 0)}</div>${menu}`;
+  };
   const row = (e) => {
     const h = e.scope === 'household', inc = e.kind === 'income', me = e.by === db.uid || !h;
     const who = h ? ` · <span class="tagh">Household</span>${me ? '' : ' · ' + esc(db.household?.names?.[e.by] || 'Partner')}` : '';
@@ -108,13 +125,14 @@ function startApp(store) {
 
   // ---------- screens ----------
   function home() {
-    const c = cycle(), now = ui.offset === 0, hh = ui.scope === 'household';
+    const c = span(), now = c.now && (c.kind === 'month' || c.kind === 'week'), hh = ui.scope === 'household';
     const head = `<div class="row"><h1>Home</h1><span class="small soft">${new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}</span></div>${scopeSeg()}`;
     if (hh && !db.household) return head + noHousehold();
     const t = totals(ui.scope), idx = dayGap(c.start, new Date()), remain = c.days - idx;
     const pace = now && t.limit && t.left > 0 ? `About <b>${money(Math.floor(t.left / remain / 100) * 100)} a day</b> for ${remain} more day${remain > 1 ? 's' : ''}. ` : '';
     const num = t.limit ? money(Math.abs(t.left)) : money(t.spent);
-    const cap = t.limit ? (t.left < 0 ? 'Over budget' : hh ? 'Left to spend together' : 'Left to spend') : 'Spent so far';
+    const wk = c.kind === 'week' ? ' this week' : '', hasBudget = Object.keys(t.monthly).length > 0;
+    const cap = t.limit ? (t.left < 0 ? 'Over budget' : hh ? 'Left to spend together' : 'Left to spend') + (now ? wk : '') : c.kind === 'today' && c.now ? 'Spent today' : 'Spent';
     const ticks = now ? `<div class="ticks" role="img" aria-label="Day ${idx + 1} of ${c.days}">${Array.from({ length: c.days }, (_, i) => `<i class="${i === idx ? 't' : i < idx ? 'p' : ''}"></i>`).join('')}</div>` : '';
     let who = '';
     if (hh && t.spent && db.household.members.length > 1) {
@@ -123,12 +141,12 @@ function startApp(store) {
       who = `<div class="who" aria-hidden="true">${paid.map(([, v], i) => `<i style="flex:${v || 0.01};background:${col[i % 2]}"></i>`).join('')}</div><div class="row">${paid.map(([n, v]) => `<span>${esc(n)} paid <b>${money(v)}</b></span>`).join('')}</div>`;
     }
     const hero = `<section class="hero"><div class="row soft"><span>${cap}</span><span class="small">${now ? `Day ${idx + 1} of ${c.days}` : ""}</span></div><div class="big">${num}</div>${ticks}
-      <div>${t.limit ? `${pace}You've used ${money(t.used)} of ${money(t.limit)}.` : 'No budget set yet.'}</div>${who}</section>`;
+      <div>${t.limit ? `${pace}You've used ${money(t.used)} of ${money(t.limit)}.${c.kind === 'week' ? ' Bills and loans aren’t counted here.' : ''}` : hasBudget ? `${t.own.length} ${t.own.length === 1 ? 'entry' : 'entries'}${hh ? '' : ' of your own'}` : 'No budget set yet.'}</div>${who}</section>`;
     const three = hh ? '' : `<div class="card three"><div><span class="tiny soft">Money in</span><b>${money(t.income)}</b></div><div><span class="tiny soft">Money out</span><b>${money(t.out)}</b></div><div><span class="tiny soft">Kept</span><b>${money(t.income - t.out)}</b></div></div>
       ${t.paidHH ? `<p class="small soft">Money out includes ${money(t.paidHH)} you paid for the household.</p>` : ''}`;
-    const setb = t.limit ? '' : `<button type="button" class="btn" data-act="setbudget">Set a budget</button>`;
+    const setb = hasBudget ? '' : `<button type="button" class="btn" data-act="setbudget">Set a budget</button>`;
     const feed = entries.filter((e) => hh ? e.scope === 'household' : e.scope === 'personal' || e.by === db.uid).sort(newest).slice(0, 6);
-    const recent = `<div class="stack"><div class="row"><h2>Recent</h2><button type="button" class="link" data-act="go" data-v="activity">See all</button></div>${feed.length ? `<div class="list">${feed.map(row).join('')}</div>` : `<div class="card soft">Nothing logged ${now ? 'yet. Tap + to add the first one.' : 'in this period.'}</div>`}</div>`;
+    const recent = `<div class="stack"><div class="row"><h2>Recent</h2><button type="button" class="link" data-act="go" data-v="activity">See all</button></div>${feed.length ? `<div class="list">${feed.map(row).join('')}</div>` : `<div class="card soft">Nothing logged ${now ? 'yet. Tap + to add one.' : 'in these dates.'}</div>`}</div>`;
     const left = hero + three + setb + (hh && db.household.members.length < 2 ? inviteCard() : '') + (hh && t.limit ? `<h2>Shared budgets</h2><div class="list">${catRows(t, 'household')}</div>` : '');
     return head + period() + `<div class="cols"><div class="stack">${left}</div>${recent}</div>`;
   }
@@ -139,9 +157,9 @@ function startApp(store) {
     const groups = {};
     for (const e of list) (groups[e.date] ||= []).push(e);
     const chips = [['all', 'All'], ['personal', 'Personal'], ['household', 'Household'], ['income', 'Income']];
-    return `<h1>Activity</h1>${period()}<input id="search" type="search" aria-label="Search this period" placeholder="Search this period" value="${esc(ui.q)}">
+    return `<h1>Activity</h1>${period()}<input id="search" type="search" aria-label="Search these dates" placeholder="Search these dates" value="${esc(ui.q)}">
       <div class="chips">${chips.map(([v, t]) => `<button type="button" data-act="filter" data-v="${v}" aria-pressed="${f === v}">${t}</button>`).join('')}</div>
-      ${list.length ? Object.entries(groups).map(([d, es]) => { const out = sum(es.filter((e) => e.kind === 'expense')); return `<section class="stack" style="gap:8px"><div class="row small"><b>${dlong(d)}</b><span class="soft">${out ? money(out, true) : ''}</span></div><div class="list">${es.map(row).join('')}</div></section>`; }).join('') : `<div class="card soft">${q || f !== 'all' ? 'No matches in this period.' : 'Nothing logged in this period.'}</div>`}`;
+      ${list.length ? Object.entries(groups).map(([d, es]) => { const out = sum(es.filter((e) => e.kind === 'expense')); return `<section class="stack" style="gap:8px"><div class="row small"><b>${dlong(d)}</b><span class="soft">${out ? money(out, true) : ''}</span></div><div class="list">${es.map(row).join('')}</div></section>`; }).join('') : `<div class="card soft">${q || f !== 'all' ? 'No matches in these dates.' : 'Nothing logged in these dates.'}</div>`}`;
   }
 
   function add() {
@@ -159,21 +177,20 @@ function startApp(store) {
   function plan() {
     const hh = ui.scope === 'household', head = `<h1>Budget</h1>${scopeSeg()}`;
     if (hh && !db.household) return head + noHousehold();
-    const t = totals(ui.scope);
-    if (ui.editBudget) return head + `<form data-form="budget" class="stack"><p class="soft">Monthly limit for each category. Leave blank for no limit.</p><div class="list">${CATS[ui.scope].map((c, i) => `<div class="blim"><label for="b${i}">${c}</label><input id="b${i}" data-cat="${esc(c)}" inputmode="decimal" autocomplete="off" placeholder="No limit" value="${t.budgets[c] ? t.budgets[c] / 100 : ''}"></div>`).join('')}</div><button class="btn">Save budget</button><button type="button" class="link" data-act="budgetoff">Cancel</button></form>`;
+    const t = totals(ui.scope), week = ui.range === 'week';
+    if (ui.editBudget) return head + `<form data-form="budget" class="stack"><p class="soft">Monthly limit for each category. Leave blank for no limit.</p><div class="list">${CATS[ui.scope].map((c, i) => `<div class="blim"><label for="b${i}">${c}</label><input id="b${i}" data-cat="${esc(c)}" inputmode="decimal" autocomplete="off" placeholder="No limit" value="${t.monthly[c] ? t.monthly[c] / 100 : ''}"></div>`).join('')}</div><button class="btn">Save budget</button><button type="button" class="link" data-act="budgetoff">Cancel</button></form>`;
     const rows = catRows(t, ui.scope);
-    return head + period() + (t.limit ? `<div class="row" style="align-items:flex-end"><div><span class="small soft">${t.left < 0 ? 'Over by' : 'Left'}</span><div class="big ${t.left < 0 ? 'over' : ''}" style="font-size:36px">${money(Math.abs(t.left))}</div></div><span class="small soft" style="text-align:right">${money(t.used)} used<br>of ${money(t.limit)}</span></div>` : '')
+    return head + period() + (week ? '<p class="small soft">Each week’s share of your monthly limits. Bills and loans aren’t split, because they come once a month.</p>' : '') + (t.limit ? `<div class="row" style="align-items:flex-end"><div><span class="small soft">${t.left < 0 ? 'Over by' : 'Left'}</span><div class="big ${t.left < 0 ? 'over' : ''}" style="font-size:36px">${money(Math.abs(t.left))}</div></div><span class="small soft" style="text-align:right">${money(t.used)} used<br>of ${money(t.limit)}</span></div>` : '')
       + (rows ? `<div class="list">${rows}</div>` : `<div class="card soft">No budget yet. Set a limit for the categories you care about.</div>`)
-      + (t.limit && t.free ? `<p class="small soft">Another ${money(t.free)} went to categories with no limit.</p>` : '')
-      + `<button type="button" class="btn ${t.limit ? 'alt' : ''}" data-act="setbudget">${t.limit ? 'Edit budget' : 'Set a budget'}</button>`;
+      + (!week && t.limit && t.free ? `<p class="small soft">Another ${money(t.free)} went to categories with no limit.</p>` : '')
+      + `<button type="button" class="btn ${t.limit ? 'alt' : ''}" data-act="setbudget">${Object.keys(t.monthly).length ? 'Edit monthly budget' : 'Set a budget'}</button>`;
   }
 
   function setup() {
     const h = db.household, trial = store.mode === 'trial';
     return `<h1>Settings</h1>
       <form class="card stack" data-form="profile"><label class="field">Your name<input id="pname" maxlength="40" autocomplete="name" value="${esc(db.profile.name)}" required></label>
-      <label class="field">Budget month starts on day<select id="pday">${Array.from({ length: 28 }, (_, i) => `<option ${i + 1 === cycleDay() ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label>
-      ${h ? '<p class="small soft">The start day applies to both of you.</p>' : ''}<button class="btn alt">Save</button></form>
+      <button class="btn alt">Save</button></form>
       ${!h ? noHousehold() : h.members.length < 2 ? inviteCard() : `<div class="card"><h2>Household</h2><p class="soft" style="margin-top:6px">${h.members.map((m) => esc(m === db.uid ? 'You' : h.names[m] || 'Partner')).join(' and ')}</p></div>`}
       <div class="card stack"><h2>Backup</h2><p class="soft">Save every entry as a file that opens in Excel. Do this about once a month. Restoring the same file never creates duplicates.</p><button type="button" class="btn alt" data-act="export">Export entries</button><label class="btn alt" for="file" tabindex="0" id="filelabel">Restore from a file</label><input id="file" type="file" accept=".csv,text/csv" hidden></div>
       ${trial ? `<div class="card stack"><h2>Trial data</h2><p class="soft">Clear the examples to try it with your own spending.</p><button type="button" class="btn alt" data-act="wipe">Clear everything</button><button type="button" class="btn alt" data-act="reseed">Bring back the examples</button></div>`
@@ -219,7 +236,8 @@ function startApp(store) {
   function go(v, keep) {
     if (!VIEWS.includes(v)) v = 'home';
     if (v !== 'add') draft = null; else if (!keep) draft = blank();
-    ui.view = v; ui.editBudget = false; ui.join = false;
+    if (v === 'plan' && ui.range !== 'week' && ui.range !== 'month') { ui.range = 'month'; ui.offset = 0; }
+    ui.view = v; ui.menu = false; ui.editBudget = false; ui.join = false;
     if (location.hash !== '#' + v) location.hash = v;
     rewatch(); draw(); scrollTo(0, 0);
   }
@@ -233,8 +251,8 @@ function startApp(store) {
     const prev = draft.prev, e = { id: draft.id || newId(), kind: draft.kind, scope: draft.scope, cents: draft.cents, cat: draft.cat, note: draft.note.trim(), date: draft.date, by: db.uid, ts: prev?.ts || Date.now() };
     store.put([e], prev && prev.scope !== e.scope ? [prev] : []).catch(fail);
     go('home');
-    const c = cycle(0);
-    toast(e.date < iso(c.start) || e.date > iso(c.end) ? `Saved under ${dlong(e.date)}, outside this budget month.` : 'Saved');
+    const c = span();
+    toast(e.date < iso(c.start) || e.date > iso(c.end) ? `Saved under ${dlong(e.date)}, which isn’t in the dates shown.` : 'Saved');
   }
   const tapKey = (k) => {
     const n = k === 'del' ? Math.floor(draft.cents / 10) : draft.cents * (k === '00' ? 100 : 10) + (k === '00' ? 0 : Number(k));
@@ -244,6 +262,8 @@ function startApp(store) {
   const act = {
     go: (v) => go(v), scope: (v) => { ui.scope = v; ui.editBudget = false; draw(); },
     prev: () => { ui.offset--; rewatch(); draw(); }, next: () => { if (ui.offset < 0) { ui.offset++; rewatch(); draw(); } },
+    menu: () => { ui.menu = !ui.menu; draw(); },
+    range: (v) => { if (v === 'custom') ui.menu = 'custom'; else { ui.range = v; ui.offset = 0; ui.menu = false; rewatch(); } draw(); },
     filter: (v) => { ui.filter = v; draw(); },
     edit: (id) => { const e = entries.find((x) => x.id === id); if (e) { draft = { ...e, prev: e }; go('add', true); } },
     which: (v) => { draft.kind = v === 'income' ? 'income' : 'expense'; draft.scope = v === 'household' ? v : 'personal'; if (!CATS[v].includes(draft.cat)) draft.cat = v === 'income' ? 'Salary' : null; draw(); },
@@ -251,7 +271,7 @@ function startApp(store) {
     delete: () => { const e = draft.prev; store.put([], [e]).catch(fail); go('home'); toast('Deleted', () => store.put([e], []).catch(fail)); },
     setbudget: () => { if (ui.view !== 'plan') go('plan'); ui.editBudget = true; draw(); }, budgetoff: () => { ui.editBudget = false; draw(); },
     switchon: () => { ui.join = true; draw(); toast('Entries already in your own household won’t move across.'); }, joinon: () => { ui.join = true; draw(); }, joinoff: () => { ui.join = false; draw(); },
-    mkhouse: () => store.createHousehold(cycleDay()).catch(fail),
+    mkhouse: () => store.createHousehold().catch(fail),
     copycode: () => navigator.clipboard.writeText(codeText()).then(() => toast('Code copied'), () => toast('Press and hold the code to copy it.')),
     export: () => exportCsv().catch(fail), wipe: () => { store.reset(false); toast('Cleared'); }, reseed: () => { store.reset(true); toast('Examples restored'); },
     auth: (v) => { ui.auth = v; ui.err = ''; draw(); }, reload: () => location.reload(), signout: () => store.signOut().catch(fail),
@@ -277,11 +297,14 @@ function startApp(store) {
         (ui.scope === 'household' ? store.saveHousehold({ budgets: b }) : store.saveProfile({ budgets: b })).catch(fail);
         ui.editBudget = false; draw(); toast('Budget saved');
       } else if (f.dataset.form === 'profile') {
-        const name = v('pname').trim(), day = Number(v('pday'));
+        const name = v('pname').trim();
         if (!name) return toast('Enter your name.');
-        store.saveProfile({ name, cycleDay: day }).catch(fail);
-        if (db.household) store.saveHousehold({ cycleDay: day, name }).catch(fail);
-        ui.offset = 0; document.activeElement?.blur(); toast('Settings saved');
+        store.saveProfile({ name }).catch(fail);
+        if (db.household) store.saveHousehold({ name }).catch(fail);
+        document.activeElement?.blur(); toast('Settings saved');
+      } else if (f.dataset.form === 'dates') {
+        const [a, b] = [v('from'), v('to')].sort();
+        document.activeElement?.blur(); Object.assign(ui, { from: a, to: b, range: 'custom', offset: 0, menu: false }); rewatch(); draw();
       } else if (f.dataset.form === 'join') {
         await store.joinHousehold(v('code').toUpperCase().replace(/[^A-Z0-9]/g, '')); ui.join = false; ui.scope = 'household'; go('home'); toast('You’ve joined the household');
       } else if (f.dataset.form === 'auth') {
